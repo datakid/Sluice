@@ -30,7 +30,7 @@ export function createEngine(workerUrl) {
     };
     worker.onerror = (e) => {
       e.preventDefault();
-      restart(e.message || 'Worker failed');
+      if (e.target === worker && pending.size) restart(e.message || 'Worker failed');
     };
   }
 
@@ -60,12 +60,7 @@ export function createEngine(workerUrl) {
   }
 
   function call(type, payload) {
-    const id = nanoid(10);
-    const promise = new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      worker.postMessage({ type, id, payload });
-    });
-    return { id, promise };
+    return watchedCall(type, payload, type);
   }
 
   function watchedCall(type, payload, stepHint) {
@@ -73,7 +68,12 @@ export function createEngine(workerUrl) {
     const promise = new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
       armWatchdog(id, stepHint);
-      worker.postMessage({ type, id, payload });
+      try { worker.postMessage({ type, id, payload }); }
+      catch (error) {
+        clearWatchdog(id);
+        pending.delete(id);
+        reject(error);
+      }
     });
     return { id, promise };
   }
@@ -91,6 +91,12 @@ export function createEngine(workerUrl) {
       watchedCall('diff', { docSetKey, docIndex, otherDocSetKey, otherDocIndex }, 'diff'),
     exportDocs: (docSetKey, mode) => call('export', { docSetKey, mode }).promise,
     cancel: (jobId) => worker.postMessage({ type: 'cancel', id: nanoid(6), payload: { jobId } }),
-    terminate: () => worker.terminate()
+    terminate() {
+      worker.terminate();
+      watchdogs.forEach(clearTimeout);
+      watchdogs.clear();
+      for (const entry of pending.values()) entry.reject(new Error('Engine stopped'));
+      pending.clear();
+    }
   };
 }

@@ -1,14 +1,12 @@
-const FNV_OFFSET = 0xcbf29ce484222325n;
-const FNV_PRIME = 0x100000001b3n;
-const MASK64 = 0xffffffffffffffffn;
-
 export function fnv1a64(str) {
-  let hash = FNV_OFFSET;
+  let hi = 0xcbf29ce4, lo = 0x84222325;
   for (let i = 0; i < str.length; i++) {
-    hash ^= BigInt(str.charCodeAt(i));
-    hash = (hash * FNV_PRIME) & MASK64;
+    lo = (lo ^ str.charCodeAt(i)) >>> 0;
+    const product = lo * 435;
+    hi = (Math.imul(hi, 435) + (lo << 8) + Math.floor(product / 4294967296)) >>> 0;
+    lo = product >>> 0;
   }
-  return hash.toString(16).padStart(16, '0');
+  return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
 }
 
 export function hashChain(prevKey, opId, paramsJson) {
