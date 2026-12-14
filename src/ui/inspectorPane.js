@@ -3,6 +3,7 @@ import { defaults } from '../core/schema.js';
 import { categoryOf } from '../core/catalog.js';
 import { isFavorite, toggleFavorite } from '../core/prefs.js';
 import { buildForm } from './formgen.js';
+import { icon } from './glyphs.js';
 import { triggerPreview } from './previewController.js';
 import { escapeHtml } from './escape.js';
 import { toast } from './toast.js';
@@ -25,7 +26,7 @@ export function renderInspectorPane(container, store, engine) {
     if (!step) {
       container.innerHTML = `
         <div class="inspector-empty">
-          <strong>No step selected</strong>
+          ${icon('settings')}<strong>No step selected</strong>
           <span>Pick a step on the left to edit its settings.</span>
         </div>
         <section class="shortcut-card" aria-labelledby="shortcut-title">

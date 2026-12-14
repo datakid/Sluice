@@ -14,7 +14,7 @@ export function createVirtualText(container) {
 
   let totalLines = 0;
   let fetchLines = null;
-  let highlightRanges = [];
+  const byLine = new Map();
   let requestToken = 0;
 
   function setSource(total, fetch) {
@@ -26,7 +26,11 @@ export function createVirtualText(container) {
   }
 
   function setHighlights(ranges) {
-    highlightRanges = ranges;
+    byLine.clear();
+    for (const hit of ranges) {
+      if (!byLine.has(hit.line)) byLine.set(hit.line, []);
+      byLine.get(hit.line).push(hit);
+    }
     render();
   }
 
@@ -45,7 +49,12 @@ export function createVirtualText(container) {
     const first = Math.max(0, Math.floor(scrollTop / LINE_HEIGHT) - OVERSCAN);
     const last = Math.min(totalLines, Math.ceil((scrollTop + viewHeight) / LINE_HEIGHT) + OVERSCAN);
 
-    const lines = await fetchLines(first, last);
+    let lines;
+    try { lines = await fetchLines(first, last); }
+    catch (error) {
+      if (myToken === requestToken) viewport.textContent = error.message;
+      return;
+    }
     if (myToken !== requestToken) return;
 
     viewport.style.transform = `translateY(${first * LINE_HEIGHT}px)`;
@@ -62,7 +71,7 @@ export function createVirtualText(container) {
 
       const content = document.createElement('span');
       content.className = 'vtext-content';
-      content.innerHTML = renderLine(line, highlightRanges, first + i);
+      content.innerHTML = renderLine(line, byLine.get(first + i) || []);
 
       row.appendChild(gutter);
       row.appendChild(content);
@@ -71,15 +80,14 @@ export function createVirtualText(container) {
     viewport.appendChild(frag);
   }
 
-  function renderLine(line, ranges, lineIndex) {
-    const hits = ranges.filter((r) => r.line === lineIndex).sort((a, b) => a.col - b.col);
+  function renderLine(line, hits) {
     if (hits.length === 0) return escapeHtml(line);
     let out = '';
     let cursor = 0;
     for (const hit of hits) {
       if (hit.col < cursor) continue;
       out += escapeHtml(line.slice(cursor, hit.col));
-      out += `<mark>${escapeHtml(line.slice(hit.col, hit.col + hit.len))}</mark>`;
+      out += `<mark class="${hit.active ? 'current-hit' : ''}">${escapeHtml(line.slice(hit.col, hit.col + hit.len))}</mark>`;
       cursor = hit.col + hit.len;
     }
     out += escapeHtml(line.slice(cursor));
@@ -90,7 +98,13 @@ export function createVirtualText(container) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  scroller.addEventListener('scroll', () => render());
+  let frame;
+  function schedule() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(render);
+  }
+  scroller.addEventListener('scroll', schedule);
+  new ResizeObserver(schedule).observe(scroller);
 
   return { setSource, setHighlights, scrollToLine, refresh: render, lineHeight: LINE_HEIGHT };
 }

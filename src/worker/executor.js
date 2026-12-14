@@ -7,7 +7,7 @@ import { OpError } from '../core/result.js';
 const MAX_CACHE_BYTES = 512 * 1024 * 1024;
 
 const cache = new Map();
-const order = [];
+const maxEntries = 256;
 let cacheBytes = 0;
 
 function sizeOfDocs(docs) {
@@ -18,21 +18,20 @@ function sizeOfDocs(docs) {
 
 function remember(key, docs) {
   if (cache.has(key)) {
-    order.splice(order.indexOf(key), 1);
     cacheBytes -= sizeOfDocs(cache.get(key));
+    cache.delete(key);
   }
   cache.set(key, docs);
-  order.push(key);
   cacheBytes += sizeOfDocs(docs);
-  while (cacheBytes > MAX_CACHE_BYTES && order.length > 1) {
-    const oldest = order.shift();
+  while (cacheBytes > MAX_CACHE_BYTES || cache.size > maxEntries) {
+    const oldest = cache.keys().next().value;
     cacheBytes -= sizeOfDocs(cache.get(oldest));
     cache.delete(oldest);
   }
 }
 
 function hashDocs(docs) {
-  return fnv1a64(docs.map(d => `${d.id}:${fnv1a64(d.text)}`).join(','));
+  return fnv1a64(JSON.stringify(docs.map(d => [d.id, d.name, d.meta, fnv1a64(d.text)])));
 }
 
 function makeCtx({ onProgress, onLog, isCancelled, stepIndex, total }) {
@@ -64,7 +63,7 @@ function makeCtx({ onProgress, onLog, isCancelled, stepIndex, total }) {
 
 export async function runChain(inputDocs, steps, workflowParams, opts = {}) {
   const { onProgress, onLog, isCancelled, sample, overrides = {} } = opts;
-  let docs = sample ? inputDocs.map(d => ({ ...d, text: d.text.slice(0, sample) })) : inputDocs;
+  let docs = sample ? inputDocs.map(d => ({ ...d, text: d.text.slice(0, sample).replace(/[\uD800-\uDBFF]$/, '') })) : inputDocs;
   let key = hashDocs(docs);
   const errors = [];
   const enabledSteps = steps.filter(s => s.enabled);
@@ -91,10 +90,13 @@ export async function runChain(inputDocs, steps, workflowParams, opts = {}) {
     const paramValues = coerce(op.params, { ...defaults(op.params), ...resolved });
     key = hashChain(key, step.op, JSON.stringify(paramValues));
 
+    if (step.op === 'flow.script' || (step.op === 'gen.uuid' && paramValues.seed === 0)) {
+      key = hashChain(key, step.op, crypto.getRandomValues(new Uint32Array(3)).join('.'));
+    }
     if (cache.has(key)) {
       docs = cache.get(key);
-      order.splice(order.indexOf(key), 1);
-      order.push(key);
+      cache.delete(key);
+      cache.set(key, docs);
       onProgress?.((i + 1) / total);
       continue;
     }
@@ -106,7 +108,9 @@ export async function runChain(inputDocs, steps, workflowParams, opts = {}) {
       errors.push({ stepId: step.id, message: e.message, code: e.code, hint: e.hint });
       break;
     }
+    ctx.throwIfCancelled();
     remember(key, docs);
+    onProgress?.((i + 1) / total);
   }
 
   return { docs, key, errors };
@@ -114,7 +118,6 @@ export async function runChain(inputDocs, steps, workflowParams, opts = {}) {
 
 export function clearCache() {
   cache.clear();
-  order.length = 0;
   cacheBytes = 0;
 }
 

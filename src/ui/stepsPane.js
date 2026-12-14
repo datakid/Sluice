@@ -2,6 +2,7 @@ import { createStep } from '../core/workflow.js';
 import { findManifest, get as getOp } from '../core/registry.js';
 import { defaults, coerce } from '../core/schema.js';
 import { categoryOf, RECIPES } from '../core/catalog.js';
+import { icon } from './glyphs.js';
 import { triggerPreview } from './previewController.js';
 import { escapeHtml } from './escape.js';
 import { openPalette } from './palette.js';
@@ -199,12 +200,12 @@ export function renderStepsPane(container, store, engine) {
       hint.innerHTML = '<strong>Build a pipeline</strong><span>Click a quick action above the editor, add a step, or start from a recipe:</span>';
       const recipes = document.createElement('div');
       recipes.className = 'recipe-list';
-      RECIPES.slice(0, 5).forEach((r) => {
+      RECIPES.slice(0, 5).forEach((r, i) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'recipe-chip';
         b.dataset.recipe = r.id;
-        b.innerHTML = `<span class="recipe-name">${escapeHtml(r.name)}</span><span class="recipe-blurb">${escapeHtml(r.blurb)}</span>`;
+        b.innerHTML = `${icon(['list', 'email', 'sql', 'table', 'words'][i])}<span class="recipe-name">${escapeHtml(r.name)}</span><span class="recipe-blurb">${escapeHtml(r.blurb)}</span>`;
         b.addEventListener('click', () => applyRecipe(store, engine, r));
         recipes.appendChild(b);
       });

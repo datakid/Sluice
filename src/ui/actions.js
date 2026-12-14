@@ -43,17 +43,23 @@ export async function applyRecipe(store, engine, recipe, { replace = true } = {}
   toast(`Loaded recipe \u201C${recipe.name}\u201D`);
 }
 
-export async function fullOutputText(store, engine) {
+export async function fullOutputText(store, engine, mode = 'clip') {
+  await inputBridge?.flush?.();
   const state = store.get();
+  const input = inputBridge?.get();
   if (!state.docSetKey) return null;
   let key = state.previewMode === false ? state.runDocSetKey : state.previewExact ? state.previewDocSetKey : null;
+  if (state.outputPending || state.busy) key = null;
+  if (key && state.errors?.length) throw new Error(state.errors[0].message);
   if (!key) {
     const result = await engine.run(state.docSetKey, state.workflow.steps, state.workflow.params, {}).promise;
     if (result.errors?.length) throw new Error(result.errors[0].message);
     key = result.docSetKey;
   }
-  const { text } = await engine.exportDocs(key, 'clip');
-  return text;
+  const result = await engine.exportDocs(key, mode);
+  const current = store.get();
+  if (current.workflow !== state.workflow || current.docSetKey !== state.docSetKey || input !== inputBridge?.get()) throw new Error('Input or steps changed. Try again.');
+  return mode === 'zip' ? result.blob : result.text;
 }
 
 export async function bakeOutput(store, engine) {
@@ -66,6 +72,7 @@ export async function bakeOutput(store, engine) {
   }
   const text = await fullOutputText(store, engine);
   if (text == null) return;
+  if (inputBridge.get() !== before || wf !== store.get().workflow) throw new Error('Input or steps changed. Try again.');
   const prevSteps = wf.steps;
   inputBridge.set(text);
   store.set({ workflow: { ...store.get().workflow, steps: [] }, selectedStepId: null });

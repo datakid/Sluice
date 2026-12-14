@@ -22,7 +22,7 @@ export function put(key, docs) {
 }
 
 function evict() {
-  while (totalBytes > MAX_BYTES && order.length > 1) {
+  while ((totalBytes > MAX_BYTES && order.length > 2) || order.length > 128) {
     const oldest = order.shift();
     totalBytes -= sizeOf(sets.get(oldest));
     sets.delete(oldest);
@@ -30,6 +30,10 @@ function evict() {
 }
 
 export function get(key) {
+  if (sets.has(key)) {
+    order.splice(order.indexOf(key), 1);
+    order.push(key);
+  }
   return sets.get(key);
 }
 

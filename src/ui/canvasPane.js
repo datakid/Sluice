@@ -1,4 +1,5 @@
 import { runWithParamsIfNeeded } from './paramsDialog.js';
+import { invalidate } from './previewController.js';
 import { ingestText } from './ingest.js';
 import { createVirtualText } from './virtualText.js';
 import { renderDocTabs } from './docTabs.js';
@@ -36,6 +37,8 @@ export function renderCanvasPane(container, store, engine) {
       <span class="toolbar-spacer"></span>
       <button class="btn btn-ghost" id="btn-copy-output" type="button" title="Copy full output (${MOD}+Shift+C)" disabled>Copy</button>
       <button class="btn btn-ghost" id="btn-download-output" type="button" title="Download full output as .txt" disabled>Download</button>
+      <button class="btn btn-ghost hidden" id="btn-zip" type="button" title="Download all documents as a ZIP">ZIP</button>
+      <button class="btn btn-ghost btn-icon" id="btn-focus" type="button" aria-label="Focus editor" title="Focus editor" aria-pressed="false"></button>
     </div>
     <nav class="quick-bar" id="quick-bar" aria-label="Quick actions"></nav>
     <div class="doc-tabs" id="doc-tabs"></div>
@@ -54,7 +57,9 @@ export function renderCanvasPane(container, store, engine) {
             <option value="literal">Literal</option>
             <option value="regex">Regex</option>
           </select>
-          <span class="match-count" id="match-count"></span>
+          <span class="match-count" id="match-count" aria-live="polite"></span>
+          <button type="button" class="btn btn-ghost btn-xs" id="prev-hit" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="next-hit" title="Next match (Enter)" aria-label="Next match">↓</button>
         </div>
         <div class="view-body" id="view-body">
           <div class="vtext-wrap hidden" id="vtext-wrap">
@@ -93,6 +98,14 @@ export function renderCanvasPane(container, store, engine) {
   const downloadBtn = container.querySelector('#btn-download-output');
   const fileInput = container.querySelector('#input-file');
 
+  const zipBtn = container.querySelector('#btn-zip');
+  const focusBtn = container.querySelector('#btn-focus');
+  focusBtn.onclick = () => {
+    const focused = container.parentElement.classList.toggle('focused');
+    focusBtn.setAttribute('aria-pressed', String(focused));
+    focusBtn.title = focused ? 'Restore panels' : 'Focus editor';
+  };
+  let ingestion;
   let ingestTimer = null;
   let inputDirty = false;
 
@@ -102,10 +115,15 @@ export function renderCanvasPane(container, store, engine) {
     clearTimeout(ingestTimer);
     saveDraft(text);
     paintInputMeta();
-    return ingestText(store, engine, text, name);
+    return ingestion = ingestText(store, engine, text, name);
   }
 
-  registerInput({ get: () => inputText.value, set: (text) => setInput(text), focus: () => inputText.focus() });
+  async function flush() {
+    if (inputDirty) setInput(inputText.value);
+    await ingestion;
+  }
+
+  registerInput({ flush, get: () => inputText.value, set: (text) => setInput(text), focus: () => inputText.focus() });
 
   function paintInputMeta() {
     const v = inputText.value;
@@ -141,6 +159,7 @@ export function renderCanvasPane(container, store, engine) {
           if (!text) return toast('Paste some input first', 'error');
           try {
             const { docs } = await previewOp(q.op, text, q.params);
+            if (inputText.value !== text) return toast('Input changed. Try again.', 'error');
             const before = text;
             setInput(docs.map((d) => d.text).join('\n\n'));
             toast(`Applied \u201C${entry.name}\u201D to input`, 'ok', { action: 'Undo', onAction: () => setInput(before) });
@@ -215,16 +234,18 @@ export function renderCanvasPane(container, store, engine) {
   }
   copyBtn.addEventListener('click', copyOutput);
 
-  downloadBtn.addEventListener('click', async () => {
+  zipBtn.onclick = () => download(true);
+  downloadBtn.onclick = () => download(false);
+  async function download(zip) {
     try {
-      const text = await fullOutputText(store, engine);
+      const text = await fullOutputText(store, engine, zip ? 'zip' : 'clip');
       if (text == null) return;
-      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const blob = zip ? text : new Blob([text], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       const base = (store.get().workflow.meta.name || 'output').replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'output';
-      a.download = `${base}.txt`;
+      a.download = `${base}.${zip ? 'zip' : 'txt'}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -233,7 +254,7 @@ export function renderCanvasPane(container, store, engine) {
     } catch (e) {
       toast(`Download failed: ${e.message}`, 'error');
     }
-  });
+  }
 
   bakeBtn.addEventListener('click', async () => {
     try {
@@ -250,21 +271,19 @@ export function renderCanvasPane(container, store, engine) {
 
   inputText.addEventListener('input', () => {
     inputDirty = true;
+    invalidate(store, engine);
     saveDraft(inputText.value);
     paintInputMeta();
     clearTimeout(ingestTimer);
     ingestTimer = setTimeout(() => {
       inputDirty = false;
-      ingestText(store, engine, inputText.value);
+      ingestion = ingestText(store, engine, inputText.value);
     }, 200);
   });
 
   async function runCurrentInput() {
-    if (inputDirty || !store.get().docSetKey) {
-      clearTimeout(ingestTimer);
-      inputDirty = false;
-      await ingestText(store, engine, inputText.value);
-    }
+    await flush();
+    if (!store.get().docSetKey) await setInput(inputText.value);
     runWithParamsIfNeeded(store, engine);
   }
 
@@ -347,11 +366,42 @@ export function renderCanvasPane(container, store, engine) {
     vtext.scrollToLine(Math.round(fraction * total));
   });
 
+  let searchToken = 0, hits = [], position = -1;
+  function navigate(delta) {
+    if (!hits.length) return;
+    if (hits[position]) hits[position].active = false;
+    position = (position + delta + hits.length) % hits.length;
+    const hit = hits[position];
+    hit.active = true;
+    const state = store.get();
+    if (state.activeDocIndex !== hit.doc) {
+      store.set({ activeDocIndex: hit.doc });
+      return;
+    }
+    const local = hits.filter(h => h.doc === hit.doc);
+    vtext.setHighlights(local);
+    paintMinimap(local, state.docsMeta[hit.doc]?.lines);
+    vtext.scrollToLine(hit.line);
+    matchCount.textContent = `${position + 1} / ${hits.length}${hits.length === 5000 ? '+' : ''} match${hits.length === 1 ? '' : 'es'}`;
+  }
+  container.querySelector('#prev-hit').onclick = () => navigate(-1);
+  container.querySelector('#next-hit').onclick = () => navigate(1);
+  matchInput.onkeydown = e => {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) navigate(e.shiftKey ? -1 : 1);
+  };
+  let searchKey;
   async function runSearch() {
+    const token = ++searchToken;
     if (viewTab !== 'matches') return;
     const state = store.get();
     const key = currentKey();
     const pattern = matchInput.value;
+    const query = JSON.stringify([key, pattern, matchMode.value]);
+    if (query === searchKey && hits[position]?.doc === state.activeDocIndex) return navigate(0);
+    position = -1;
+    hits = [];
+    vtext.setHighlights([]);
+    paintMinimap([], 0);
     if (!key || !pattern) {
       matchCount.textContent = '';
       vtext.setHighlights([]);
@@ -362,14 +412,14 @@ export function renderCanvasPane(container, store, engine) {
     try {
       const job = engine.matches(key, escaped, '', 5000);
       const result = await job.promise;
-      const idx = state.activeDocIndex || 0;
-      const inDoc = result.hits.filter((h) => h.doc === idx);
-      matchCount.textContent = `${result.hits.length} match${result.hits.length === 1 ? '' : 'es'}`;
-      vtext.setHighlights(inDoc);
-      paintMinimap(inDoc, state.docsMeta?.[idx]?.lines || 0);
-      if (inDoc[0]) vtext.scrollToLine(inDoc[0].line);
+      if (token !== searchToken || key !== currentKey() || pattern !== matchInput.value || viewTab !== 'matches') return;
+      searchKey = query;
+      hits = result.hits;
+      position = hits.findIndex(h => h.doc === state.activeDocIndex);
+      if (position >= 0) navigate(0);
+      else matchCount.textContent = `${hits.length} matches`;
     } catch (e) {
-      matchCount.textContent = e.message;
+      if (token === searchToken) matchCount.textContent = e.message;
     }
   }
 
@@ -397,6 +447,7 @@ export function renderCanvasPane(container, store, engine) {
     try {
       const job = engine.diff(inputKey, 0, outputKey, idx);
       const { ops } = await job.promise;
+      if (outputKey !== currentKey() || idx !== store.get().activeDocIndex) return;
       diffView.innerHTML = '';
       const adds = ops.filter((o) => o.type === 'add').length;
       const removes = ops.filter((o) => o.type === 'remove').length;
@@ -452,6 +503,7 @@ export function renderCanvasPane(container, store, engine) {
       : 'Output <span class="mode-pill mode-pill-run">full run</span>';
     paintOutputMeta();
     const hasOutput = Boolean(key && docsMeta.length);
+    zipBtn.classList.toggle('hidden', docsMeta.length < 2 && state.previewExact);
     copyBtn.disabled = !state.docSetKey;
     downloadBtn.disabled = !state.docSetKey;
     bakeBtn.disabled = !state.docSetKey || !state.workflow.steps.some((s) => s.enabled);
