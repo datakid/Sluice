@@ -4,7 +4,18 @@ A local-first text workbench. Paste text, click a tool, copy the result. Or chai
 
 ![Sluice with a three-step pipeline, input, live output and the step inspector](docs/screenshot.png)
 
-**Try it:** https://text-tools-kohl.vercel.app
+**Upstream deployment:** https://text-tools-kohl.vercel.app (not this revision)
+
+## Next revision
+
+Based on [datakid/Sluice](https://github.com/datakid/Sluice/tree/617536076ca15623f3b977e941a870d6f86d5115). Open `index.html` on a static server. This revision has not been published. The screenshot above shows the upstream design.
+
+- The original workbench now uses locally bundled Inter Tight and Fraunces Latin fonts (licenses in `fonts/`), a consistent icon set, a desktop focus toggle, and stacked editors for narrow panes.
+- Find: Enter and Shift+Enter navigate across results and documents, up to 5,000 hits.
+- ZIP downloads all output documents as numbered UTF-8 text files, without compression. ZIP32 only, up to 65,534 documents, subject to browser memory limits. The existing Download button still saves one combined text file.
+- Engine: equivalent two-word FNV-1a hashing, bounded cache entries, fresh unseeded UUID runs, reusable line windows and document statistics, linear-space fallback for high edit distances, and stale preview/export guards. A timed-out workflow is not automatically retried on recovery.
+- Original workflow format and storage keys unchanged. Browser storage is specific to the origin; use workflow export/import when moving between sites.
+- Verified in the preview browser: 291 original unit/operation tests, 38 original E2E tests, worker smoke test and 13 new regression checks. Next checks: Safari and Firefox, large-file memory profiling, and manual OS archive extraction.
 
 ## What it does
 
@@ -29,7 +40,7 @@ A local-first text workbench. Paste text, click a tool, copy the result. Or chai
 
 **Pipelines**
 - Each tool is a step with its own settings. Steps can be disabled, reordered and edited, and each card shows a one-line summary of its settings.
-- Live preview processes inputs up to 256 KB in full as you type. Larger inputs fall back to a labelled sample preview.
+- Live preview processes inputs up to 262,144 UTF-16 code units per document in full as you type. Larger inputs fall back to a labelled sample preview.
 - Output views: Text, Diff, Find and Stats. Several documents can be open as tabs.
 - 8 ready-made recipes: clean a list, unique emails, IDs to SQL `IN (…)`, CSV to Markdown, top words, LLM chunking, clean pasted prose, inspect a JWT.
 - Saved workflows with run history and workflow parameters. Workflows export to and import from files.
@@ -43,7 +54,7 @@ A local-first text workbench. Paste text, click a tool, copy the result. Or chai
 
 ## What it does not do
 
-- Exporting multiple docs as a ZIP or separate files (only "copy all" and "download .txt" exist).
+- Writing multiple files directly to a local folder. Use ZIP instead.
 - Previewing on a sample whose size the user can set, and streaming for inputs above about 50 MB.
 - Drag-and-drop from the library onto a specific position in the pipeline.
 - Real keyboard reordering inside the library, and user-defined custom quick-bar order.
@@ -80,6 +91,7 @@ Then open `http://localhost:8000`.
 | `tests.html` | Unit + operation suite: **291 tests** |
 | `e2e.html` | End-to-end UI suite, driving the real app in an iframe: **38 tests** |
 | `smoke.html` | Worker smoke test |
+| `regression.html` | Additional engine, ZIP, Find, and full-run race checks in an isolated editor |
 | `demo*.html`, `icon-preview.html` | Pre-staged UI states (light/dark, palette, mobile) and icon sizes for visual QA. Safe to delete before shipping. |
 
 ## Testing
