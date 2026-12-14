@@ -1,3 +1,4 @@
+import { polish } from './ui/glyphs.js';
 import { createStore } from './core/store.js';
 import { createEngine } from './core/engine.js';
 import { createWorkflow, migrate } from './core/workflow.js';
@@ -38,9 +39,9 @@ async function boot() {
 
   const engine = createEngine(new URL('./worker/run.worker.js', import.meta.url));
   const historyController = wireHistory(store);
-  engine.bus.on('restart', () => {
+  engine.bus.on('restart', (reason) => {
     const input = document.querySelector('#input-text');
-    if (input) ingestText(store, engine, input.value);
+    if (input) ingestText(store, engine, input.value, 'pasted.txt', reason);
   });
 
   let lastSteps = JSON.stringify(workflow.steps) + JSON.stringify(workflow.params);
@@ -60,6 +61,7 @@ async function boot() {
   });
 
   mountShell(document.getElementById('app'), store, engine, historyController);
+  polish(document.getElementById('app'));
   if (isEphemeral()) window.__sluice = { store, engine, historyController };
   document.documentElement.dataset.ready = 'true';
 }
